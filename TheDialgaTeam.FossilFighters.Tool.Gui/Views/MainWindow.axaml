@@ -16,7 +16,7 @@
     <Window.Background>
         <ImageBrush Source="/Assets/967.png" Stretch="Fill" />
     </Window.Background>
-    
+
     <Grid RowDefinitions="Auto, *">
         <Grid Grid.Row="0">
             <Menu Background="{DynamicResource SystemAltMediumHighColor}">
@@ -33,7 +33,8 @@
         </Grid>
 
         <Grid Grid.Row="1">
-            <TreeDataGrid IsVisible="{Binding IsRomLoaded}" Source="{Binding NitroRomNodeSource}"
+            <TreeDataGrid IsVisible="{Binding IsRomLoaded}"
+                          Source="{Binding NitroRomNodeSource}"
                           Background="{DynamicResource SystemAltMediumHighColor}">
                 <TreeDataGrid.ContextMenu>
                     <ContextMenu>

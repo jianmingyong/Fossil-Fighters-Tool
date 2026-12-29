@@ -122,7 +122,7 @@ public abstract class CompressibleStream : Stream
 
     public override void WriteByte(byte value)
     {
-        Span<byte> buffer = stackalloc byte[] { value };
+        Span<byte> buffer = [value];
         Write(buffer);
     }
 

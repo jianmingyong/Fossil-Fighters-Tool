@@ -1,5 +1,5 @@
 ﻿// Fossil Fighters Tool is used to decompress and compress MAR archives used in Fossil Fighters game.
-// Copyright (C) 2023 Yong Jian Ming
+// Copyright (C) 2026 Yong Jian Ming
 // 
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
@@ -20,41 +20,44 @@ namespace TheDialgaTeam.FossilFighters.Assets.Utilities;
 
 public static class StreamExtensions
 {
-    public static void WriteAlign(this Stream stream, int length, byte value = 0xFF)
+    extension(Stream stream)
     {
-        var remainder = (int) (stream.Position % length);
-        if (remainder == 0) return;
-
-        var paddingRequired = length - remainder;
-        var paddingBuffer = ArrayPool<byte>.Shared.Rent(paddingRequired);
-
-        try
+        public void WriteAlign(int length, byte value = 0xFF)
         {
-            paddingBuffer.AsSpan(0, paddingRequired).Fill(value);
-            stream.Write(paddingBuffer, 0, paddingRequired);
+            var remainder = (int) (stream.Position % length);
+            if (remainder == 0) return;
+
+            var paddingRequired = length - remainder;
+            var paddingBuffer = ArrayPool<byte>.Shared.Rent(paddingRequired);
+
+            try
+            {
+                paddingBuffer.AsSpan(0, paddingRequired).Fill(value);
+                stream.Write(paddingBuffer, 0, paddingRequired);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(paddingBuffer);
+            }
         }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(paddingBuffer);
-        }
-    }
 
-    public static async ValueTask WriteAlignAsync(this Stream stream, int length, byte value = 0xFF, CancellationToken cancellationToken = default)
-    {
-        var remainder = (int) (stream.Position % length);
-        if (remainder == 0) return;
-
-        var paddingRequired = length - remainder;
-        var paddingBuffer = ArrayPool<byte>.Shared.Rent(paddingRequired);
-
-        try
+        public async ValueTask WriteAlignAsync(int length, byte value = 0xFF, CancellationToken cancellationToken = default)
         {
-            paddingBuffer.AsSpan(0, paddingRequired).Fill(value);
-            await stream.WriteAsync(paddingBuffer.AsMemory(0, paddingRequired), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(paddingBuffer);
+            var remainder = (int) (stream.Position % length);
+            if (remainder == 0) return;
+
+            var paddingRequired = length - remainder;
+            var paddingBuffer = ArrayPool<byte>.Shared.Rent(paddingRequired);
+
+            try
+            {
+                paddingBuffer.AsSpan(0, paddingRequired).Fill(value);
+                await stream.WriteAsync(paddingBuffer.AsMemory(0, paddingRequired), cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(paddingBuffer);
+            }
         }
     }
 }

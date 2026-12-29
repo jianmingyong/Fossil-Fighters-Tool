@@ -1,6 +1,9 @@
 Change Logs from v2.3.0:
 - CLI: Added `--extract-only` option for decompress to speed up extracting nds files only.
 
+Change Logs from v2.4.0:
+- GUI: Added recursive compress option so you can put all the related files into their respective folders and compress all in one go.
+
 Extra Files Supported:
 - `motion` folder - Containing UI/Sprites.
 - `image` folder - Containing Background Images / misc.

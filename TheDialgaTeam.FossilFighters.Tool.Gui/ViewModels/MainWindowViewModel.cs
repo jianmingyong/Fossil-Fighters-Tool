@@ -1,5 +1,5 @@
 ﻿// Fossil Fighters Tool is used to decompress and compress MAR archives used in Fossil Fighters game.
-// Copyright (C) 2024 Yong Jian Ming
+// Copyright (C) 2026 Yong Jian Ming
 // 
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
@@ -106,7 +106,7 @@ public sealed class MainWindowViewModel : ViewModel
 
         ImportFile = ReactiveCommand.CreateFromTask(ImportFileImplementation, this.WhenAnyValue(model => model.SelectedNitroRomNode, model => model.IsBusy, (selectedNode, isBusy) => selectedNode?.FileType is NitroRomType.File or NitroRomType.MarArchive && !isBusy));
         ExportFile = ReactiveCommand.CreateFromTask(ExportFileImplementation, this.WhenAnyValue(model => model.SelectedNitroRomNode, model => model.IsBusy, (selectedNode, isBusy) => selectedNode is not null && !isBusy));
-        CompressFile = ReactiveCommand.CreateFromTask(CompressFileImplementation, this.WhenAnyValue(model => model.SelectedNitroRomNode, model => model.IsBusy, (selectedNode, isBusy) => selectedNode?.FileType is NitroRomType.MarArchive && !isBusy));
+        CompressFile = ReactiveCommand.CreateFromTask(CompressFileImplementation, this.WhenAnyValue(model => model.SelectedNitroRomNode, model => model.IsBusy, (selectedNode, isBusy) => selectedNode?.FileType is NitroRomType.MarArchive or NitroRomType.FileFolder && !isBusy));
         DecompressFile = ReactiveCommand.CreateFromTask(DecompressFileImplementation, this.WhenAnyValue(model => model.SelectedNitroRomNode, model => model.IsBusy, (selectedNode, isBusy) => selectedNode?.FileType is NitroRomType.MarArchive or NitroRomType.FileFolder && !isBusy));
 
         this.WhenAnyObservable(model => model.OpenFile.IsExecuting).ToPropertyEx(this, model => model.IsBusy);
@@ -127,14 +127,14 @@ public sealed class MainWindowViewModel : ViewModel
             {
                 Title = "Select Fossil Fighters ROM",
                 AllowMultiple = false,
-                FileTypeFilter = new[]
-                {
+                FileTypeFilter =
+                [
                     new FilePickerFileType("Nintendo DS ROM")
                     {
                         Patterns = s_nintendoRomPatterns,
                         MimeTypes = s_nintendoRomMimeTypes
                     }
-                }
+                ]
             });
 
             if (selectedFiles.Count == 0) return;
@@ -253,8 +253,83 @@ public sealed class MainWindowViewModel : ViewModel
 
     private async Task CompressFileImplementation()
     {
-        using var progress = new ProgressBarViewModel { IsIndeterminate = false, IsCancellable = true };
+        async Task CompressNode(NitroRomNode node, IStorageFolder folder, ProgressBarViewModel progress)
+        {
+            if (node.FileType == NitroRomType.FileFolder)
+            {
+                var availableFolders = new Dictionary<string, IStorageFolder>();
 
+                await foreach (var item in folder.GetItemsAsync())
+                {
+                    if (item is IStorageFolder storageFolder)
+                    {
+                        availableFolders.Add(storageFolder.Name, storageFolder);
+                    }
+                }
+                
+                foreach (var childNode in node.ChildNodes)
+                {
+                    if (availableFolders.TryGetValue(childNode.Name, out var childFolder))
+                    {
+                        await CompressNode(childNode, childFolder, progress);
+                    }
+                }
+            }
+            else if (node.FileType == NitroRomType.MarArchive)
+            {
+                IStorageFile? metaFile = null;
+                var binFiles = new SortedList<int, IStorageFile>();
+                    
+                await foreach (var item in folder.GetItemsAsync())
+                {
+                    if (item is not IStorageFile file) continue;
+
+                    if (file.Name.Equals("meta.json"))
+                    {
+                        metaFile = file;
+                    }
+                        
+                    if (file.Name.EndsWith(".bin") && int.TryParse(Path.GetFileNameWithoutExtension(file.Name), out var fileIndex))
+                    {
+                        binFiles.Add(fileIndex, file);
+                    }
+                }
+                
+                if (metaFile is null) throw new FileNotFoundException("meta.json file does not exist. Please decompress the file first to generate a meta file.");
+
+                await using var metaFileStream = await metaFile.OpenReadAsync();
+                var metadata = JsonSerializer.Deserialize(metaFileStream, CustomJsonSerializerContext.Custom.DictionaryInt32McmFileMetadata);
+
+                using var outputFile = new MemoryStream();
+
+                using (var marArchive = new MarArchive(outputFile, MarArchiveMode.Create, true))
+                {
+                    foreach (var (fileIndex, binFile) in binFiles)
+                    {
+                        var marArchiveEntry = marArchive.CreateEntry();
+                        await using var mcmFileStream = marArchiveEntry.OpenWrite();
+
+                        if (metadata is not null && metadata.TryGetValue(fileIndex, out var mcmFileMetadata))
+                        {
+                            mcmFileStream.LoadMetadata(mcmFileMetadata);
+                        }
+
+                        await using var binFileStream = await binFile.OpenReadAsync();
+                        await binFileStream.CopyToAsync(mcmFileStream);
+
+                        if (progress.CancellationToken.IsCancellationRequested) return;
+                    }
+                }
+                
+                if (progress.CancellationToken.IsCancellationRequested) return;
+                
+                outputFile.Seek(0, SeekOrigin.Begin);
+                await node.WriteFromAsync(outputFile);
+            }
+        }
+
+        using var progress = new ProgressBarViewModel { IsIndeterminate = true, IsCancellable = true };
+        
         try
         {
             Debug.Assert(LoadedRom != null, nameof(LoadedRom) + " != null");
@@ -270,61 +345,30 @@ public sealed class MainWindowViewModel : ViewModel
 
             await ShowProgressBar.Handle(progress);
 
-            IStorageItem? metaFileItem = null;
-            var binFileItems = new SortedList<int, IStorageItem>();
-
-            await foreach (var item in selectedFolders[0].GetItemsAsync())
+            if (SelectedNitroRomNode.FileType == NitroRomType.FileFolder)
             {
-                if (item.Name.Equals("meta.json"))
+                var availableFolders = new Dictionary<string, IStorageFolder>();
+
+                await foreach (var item in selectedFolders[0].GetItemsAsync())
                 {
-                    metaFileItem = item;
-                }
-
-                if (item.Name.EndsWith(".bin") && int.TryParse(Path.GetFileNameWithoutExtension(item.Name), out var fileIndex))
-                {
-                    binFileItems.Add(fileIndex, item);
-                }
-            }
-
-            progress.MaxValue = binFileItems.Count;
-
-            if (metaFileItem is null) throw new FileNotFoundException("meta.json file does not exist. Please decompress the file first to generate a meta file.");
-
-            var metaFile = await TryGetFileFromPath.Handle(metaFileItem.Path);
-            if (metaFile is null) throw new FileNotFoundException("meta.json file does not exist. Please decompress the file first to generate a meta file.");
-
-            await using var metaFileStream = await metaFile.OpenReadAsync();
-            var metadata = JsonSerializer.Deserialize(metaFileStream, CustomJsonSerializerContext.Custom.DictionaryInt32McmFileMetadata);
-
-            using var outputFile = new MemoryStream();
-
-            using (var marArchive = new MarArchive(outputFile, MarArchiveMode.Create, true))
-            {
-                foreach (var (fileIndex, value) in binFileItems)
-                {
-                    var binFile = await TryGetFileFromPath.Handle(value.Path);
-                    if (binFile is null) throw new FileNotFoundException(null, value.Name);
-
-                    var marArchiveEntry = marArchive.CreateEntry();
-                    await using var mcmFileStream = marArchiveEntry.OpenWrite();
-
-                    if (metadata is not null && metadata.TryGetValue(fileIndex, out var mcmFileMetadata))
+                    if (item is IStorageFolder storageFolder)
                     {
-                        mcmFileStream.LoadMetadata(mcmFileMetadata);
+                        availableFolders.Add(storageFolder.Name, storageFolder);
                     }
-
-                    await using var binFileStream = await binFile.OpenReadAsync();
-                    await binFileStream.CopyToAsync(mcmFileStream);
-
-                    if (progress.CancellationToken.IsCancellationRequested) return;
-                    progress.Value++;
+                }
+                
+                foreach (var node in SelectedNitroRomNode.ChildNodes)
+                {
+                    if (availableFolders.TryGetValue(node.Name, out var childFolder))
+                    {
+                        await CompressNode(node, childFolder, progress);
+                    }
                 }
             }
-
-            if (progress.CancellationToken.IsCancellationRequested) return;
-
-            outputFile.Seek(0, SeekOrigin.Begin);
-            await SelectedNitroRomNode.WriteFromAsync(outputFile);
+            else
+            {
+                await CompressNode(SelectedNitroRomNode, selectedFolders[0], progress);
+            }
 
             await ShowMessageBox.Handle("Compress completed.");
         }
